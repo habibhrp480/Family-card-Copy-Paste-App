@@ -10,10 +10,51 @@ import { extractNIDFields } from './nidExtractor';
 import { extractBirthCertificateFields } from './birthCertificateExtractor';
 import { formatFieldsForCopy } from './clipboard';
 import {
+  AI_MAX_DIMENSION,
   analyzeImageDiagnostics,
+  computeScaledDimensions,
   enhanceDocumentPixels,
 } from './imageProcessing';
 import { normalizeAIVisionResult } from './aiDocumentParser';
+
+test('normalizeAIVisionResult supports fast_scan without rawText or bboxes and normalizes fields', () => {
+  const fastResult = normalizeAIVisionResult(
+    'nid',
+    {
+      documentDetected: true,
+      rawText: 'SHOULD_BE_OMITTED_IN_FAST_SCAN',
+      fields: {
+        nameBn: { value: 'মোঃ করিম উদ্দিন', confidence: 'high' },
+        nameEn: { value: 'MD. KARIM UDDIN', confidence: 'high' },
+        idNumber: { value: '৫৫১২ ৩৪৫৬ ৭৮', confidence: 'high' },
+        dob: { value: '15 Aug 1972', confidence: 'high' },
+        fatherNameBn: { value: 'আব্দুল রহিম', confidence: 'high' },
+        fatherNameEn: { value: '', confidence: 'not_found' },
+        motherNameBn: { value: 'ফাতেমা বেগম', confidence: 'high' },
+        motherNameEn: { value: '', confidence: 'not_found' },
+      },
+    },
+    'fast_scan'
+  );
+
+  assert.equal(fastResult.engine, 'fast_scan');
+  assert.equal(fastResult.rawText, '');
+  assert.equal(fastResult.fields.nameBn.bbox, null);
+  assert.equal(fastResult.fields.idNumber.value, '5512345678');
+  assert.equal(fastResult.fields.dob.value, '15/08/1972');
+  assert.equal(fastResult.fields.fatherNameEn.value, 'Abdul Rahim');
+  assert.equal(fastResult.fields.fatherNameEn.isTransliteration, true);
+});
+
+test('computeScaledDimensions caps large phone images to <= 1440px while preserving aspect ratio', () => {
+  const scaled = computeScaledDimensions(4000, 3000, AI_MAX_DIMENSION);
+  assert.equal(scaled.width, 1440);
+  assert.equal(scaled.height, 1080);
+
+  const small = computeScaledDimensions(960, 600, AI_MAX_DIMENSION);
+  assert.equal(small.width, 960);
+  assert.equal(small.height, 600);
+});
 
 test('normalizeAIVisionResult normalizes NID digits, dates, bboxes, and unverified parent transliteration', () => {
   const aiResult = normalizeAIVisionResult('nid', {

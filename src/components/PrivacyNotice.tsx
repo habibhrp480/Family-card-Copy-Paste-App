@@ -24,7 +24,7 @@ export function PrivacyNotice({ hasAnyData, onClearAll }: PrivacyNoticeProps) {
             <span className="font-mono text-slate-800">IndexedDB</span>-তে সংরক্ষণ করা হয় না। কোনো স্ক্যান ইতিহাস রাখা হয় না।
           </p>
           <p className="text-xs text-slate-500 leading-relaxed">
-            <strong>AI Vision (Google Lens মোড):</strong> সর্বোচ্চ নির্ভুলতার জন্য ছবি কেবল তাৎক্ষণিক তথ্য বিশ্লেষণের উদ্দেশ্যে এনক্রিপ্টেড সার্ভার রুট হয়ে Gemini Vision API-তে পাঠানো হয় এবং কোনো ছবি সংরক্ষিত থাকে না। সম্পূর্ণ অফলাইন ব্রাউজার প্রসেসিং চাইলে যেকোনো সময় <strong>লোকাল OCR (Tesseract.js)</strong> মোড বেছে নিতে পারেন।
+            <strong>দ্রুত স্ক্যান ও AI Vision:</strong> সর্বোচ্চ গতি ও নির্ভুলতার জন্য ছবি কেবল তাৎক্ষণিক তথ্য বিশ্লেষণের উদ্দেশ্যে এনক্রিপ্টেড সার্ভার রুট হয়ে Gemini API-তে পাঠানো হয় এবং কোনো ছবি সংরক্ষিত থাকে না। সম্পূর্ণ অফলাইন ব্রাউজার প্রসেসিং চাইলে যেকোনো সময় <strong>লোকাল OCR (Tesseract.js)</strong> মোড বেছে নিতে পারেন।
           </p>
         </div>
 

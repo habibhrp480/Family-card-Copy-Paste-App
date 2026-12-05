@@ -98,7 +98,8 @@ function getFieldLabels(documentType: DocumentType, key: FieldKey): { bn: string
 
 export function normalizeAIVisionResult(
   documentType: DocumentType,
-  payload: AIVisionPayload
+  payload: AIVisionPayload,
+  engine: 'fast_scan' | 'gemini_lens' = 'gemini_lens'
 ): ExtractionResult {
   const warnings: string[] = [];
   const rawFields = payload.fields ?? {};
@@ -274,9 +275,9 @@ export function normalizeAIVisionResult(
 
   return {
     documentType,
-    engine: 'gemini_lens',
+    engine,
     fields,
-    rawText: (payload.rawText ?? '').trim(),
+    rawText: engine === 'fast_scan' ? '' : (payload.rawText ?? '').trim(),
     overallConfidence,
     warnings,
   };

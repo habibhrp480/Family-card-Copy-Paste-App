@@ -22,12 +22,16 @@ function parseDataUrl(dataUrl: string): { mimeType: string; base64Data: string }
 export async function runGeminiVisionExtraction(
   documentType: DocumentType,
   images: VisionImageInput[],
-  onProgress: (state: OCRProgressState) => void
+  onProgress: (state: OCRProgressState) => void,
+  engine: 'fast_scan' | 'gemini_lens' = 'fast_scan'
 ): Promise<ExtractionResult> {
+  const isFast = engine === 'fast_scan';
   onProgress({
     phase: 'recognizing',
     progress: 35,
-    statusTextBn: 'Google Lens AI Vision দিয়ে বাংলা ও ইংরেজি তথ্য বিশ্লেষণ চলছে...',
+    statusTextBn: isFast
+      ? 'দ্রুত স্ক্যান (Flash-Lite) দিয়ে তথ্য আলাদা করা হচ্ছে...'
+      : 'Google Lens AI Vision দিয়ে বাংলা ও ইংরেজি তথ্য বিশ্লেষণ চলছে...',
   });
 
   const payloadImages = images.map((img) => {
@@ -44,6 +48,7 @@ export async function runGeminiVisionExtraction(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       documentType,
+      scanMode: isFast ? 'fast' : 'lens',
       images: payloadImages,
     }),
   });
@@ -65,5 +70,5 @@ export async function runGeminiVisionExtraction(
     statusTextBn: 'আলাদা আলাদা ক্ষেত্রে তথ্য সাজানো হচ্ছে...',
   });
 
-  return normalizeAIVisionResult(documentType, data);
+  return normalizeAIVisionResult(documentType, data, engine);
 }

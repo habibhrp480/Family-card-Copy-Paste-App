@@ -2,7 +2,7 @@ export type DocumentType = 'nid' | 'birth_certificate';
 
 export type DocumentSide = 'front' | 'back';
 
-export type ExtractionEngine = 'gemini_lens' | 'local_ocr';
+export type ExtractionEngine = 'fast_scan' | 'gemini_lens' | 'local_ocr';
 
 export type ConfidenceLevel = 'high' | 'medium' | 'low' | 'not_found';
 
@@ -88,6 +88,7 @@ export interface DocumentImageSlot {
   naturalWidth: number;
   naturalHeight: number;
   processedDataUrl: string | null;
+  aiOptimizedDataUrl?: string | null;
   settings: ProcessingSettings;
   diagnostics: ImageDiagnostics | null;
 }

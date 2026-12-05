@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Cpu, Loader2, RefreshCw, ScanText, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronUp, Cpu, Loader2, RefreshCw, ScanText, Sparkles, Zap } from 'lucide-react';
 import { ExtractionEngine, OCRProgressState } from '../types/document';
 
 interface OCRProcessorProps {
   engine: ExtractionEngine;
   onEngineChange: (engine: ExtractionEngine) => void;
   hasImages: boolean;
+  hasResult: boolean;
   isRunning: boolean;
   progressState: OCRProgressState;
   rawText: string;
@@ -17,6 +18,7 @@ export function OCRProcessor({
   engine,
   onEngineChange,
   hasImages,
+  hasResult,
   isRunning,
   progressState,
   rawText,
@@ -32,7 +34,7 @@ export function OCRProcessor({
         <div className="space-y-0.5">
           <h3 className="text-sm font-semibold text-slate-900">৩. তথ্য এক্সট্র্যাকশন ইঞ্জিন</h3>
           <p className="text-xs text-slate-600">
-            ছবি আপলোডের সাথে সাথেই স্বয়ংক্রিয়ভাবে তথ্য আলাদা করা হয়
+            ছবি আপলোডের সাথে সাথেই দ্রুত স্ক্যান মোডে তথ্য আলাদা হয়ে যাবে
           </p>
         </div>
 
@@ -47,7 +49,7 @@ export function OCRProcessor({
               <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
               বিশ্লেষণ চলছে...
             </>
-          ) : rawText ? (
+          ) : hasResult ? (
             <>
               <RefreshCw className="w-4 h-4" aria-hidden="true" />
               পুনরায় স্ক্যান করুন
@@ -61,12 +63,33 @@ export function OCRProcessor({
         </button>
       </div>
 
-      {/* Mode toggle: Google Lens AI Vision vs Offline Tesseract */}
+      {/* Mode toggle: Fast Scan (Flash-Lite) vs Google Lens AI Vision vs Offline Tesseract */}
       <div
         role="radiogroup"
         aria-label="স্ক্যানিং ইঞ্জিন নির্বাচন"
-        className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 bg-slate-100 border border-slate-200 rounded-lg"
+        className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1 bg-slate-100 border border-slate-200 rounded-lg"
       >
+        <button
+          type="button"
+          role="radio"
+          aria-checked={engine === 'fast_scan'}
+          disabled={isRunning}
+          onClick={() => onEngineChange('fast_scan')}
+          className={`flex items-center gap-2 px-3 py-2 rounded-md text-left text-xs transition-colors cursor-pointer disabled:opacity-60 ${
+            engine === 'fast_scan'
+              ? 'bg-white text-slate-950 font-semibold shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Zap className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+          <div className="min-w-0">
+            <div className="truncate">দ্রুত স্ক্যান (Fast)</div>
+            <div className="text-[11px] font-normal text-slate-500 truncate">
+              Flash-Lite · তাৎক্ষণিক ৮টি তথ্য
+            </div>
+          </div>
+        </button>
+
         <button
           type="button"
           role="radio"
@@ -81,9 +104,9 @@ export function OCRProcessor({
         >
           <Sparkles className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
           <div className="min-w-0">
-            <div className="truncate">AI Vision (Google Lens মোড)</div>
+            <div className="truncate">AI Vision (Lens)</div>
             <div className="text-[11px] font-normal text-slate-500 truncate">
-              বাংলা-ইংরেজি সর্বোচ্চ নির্ভুলতা
+              ছবিতে হাইলাইট ও Raw Text
             </div>
           </div>
         </button>
@@ -102,9 +125,9 @@ export function OCRProcessor({
         >
           <Cpu className="w-4 h-4 text-slate-700 shrink-0" aria-hidden="true" />
           <div className="min-w-0">
-            <div className="truncate">লোকাল OCR (Tesseract.js)</div>
+            <div className="truncate">লোকাল OCR</div>
             <div className="text-[11px] font-normal text-slate-500 truncate">
-              সম্পূর্ণ ব্রাউজার-ভিত্তিক অফলাইন
+              অফলাইন ব্রাউজার প্রসেসিং
             </div>
           </div>
         </button>

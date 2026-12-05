@@ -7,12 +7,28 @@ import {
 export const DEFAULT_PROCESSING_SETTINGS: ProcessingSettings = {
   rotation: 0,
   brightness: 0,
-  contrast: 6,
-  sharpness: 15,
+  contrast: 0,
+  sharpness: 0,
   reduceShadows: false,
   autoEnhance: false,
   crop: null,
 };
+
+export const AI_MAX_DIMENSION = 1440;
+export const AI_JPEG_QUALITY = 0.85;
+
+export function computeScaledDimensions(
+  width: number,
+  height: number,
+  maxDim: number
+): { width: number; height: number } {
+  if (width <= 0 || height <= 0) return { width: 32, height: 32 };
+  const scale = Math.min(1, maxDim / Math.max(width, height));
+  return {
+    width: Math.max(32, Math.round(width * scale)),
+    height: Math.max(32, Math.round(height * scale)),
+  };
+}
 
 function clampByte(val: number): number {
   return val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
@@ -299,78 +315,142 @@ export function enhanceDocumentPixels(
   return out;
 }
 
+function drawRotated(
+  img: HTMLImageElement,
+  rotationDeg: number
+): { canvas: HTMLCanvasElement; width: number; height: number } {
+  const normRot = ((rotationDeg % 360) + 360) % 360;
+  const swapAxes = normRot === 90 || normRot === 270;
+  const width = swapAxes ? img.naturalHeight : img.naturalWidth;
+  const height = swapAxes ? img.naturalWidth : img.naturalHeight;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+
+  ctx.save();
+  ctx.translate(width / 2, height / 2);
+  ctx.rotate((normRot * Math.PI) / 180);
+  ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+  ctx.restore();
+
+  return { canvas, width, height };
+}
+
+function measureCanvasDiagnostics(
+  sourceCanvas: HTMLCanvasElement,
+  naturalW: number,
+  naturalH: number
+): ImageDiagnostics {
+  const diagDims = computeScaledDimensions(naturalW, naturalH, 640);
+  const diagCanvas = document.createElement('canvas');
+  diagCanvas.width = diagDims.width;
+  diagCanvas.height = diagDims.height;
+  const diagCtx = diagCanvas.getContext('2d', { willReadFrequently: true });
+  if (!diagCtx) throw new Error('Canvas 2D context unavailable');
+  diagCtx.drawImage(sourceCanvas, 0, 0, diagDims.width, diagDims.height);
+  const diagPixels = diagCtx.getImageData(0, 0, diagDims.width, diagDims.height).data;
+  const diag = analyzeImageDiagnostics(diagPixels, diagDims.width, diagDims.height);
+  return { ...diag, width: naturalW, height: naturalH };
+}
+
 /**
- * Browser Canvas runner: loads an image URL, applies rotation, crop, and pixel enhancement,
- * and returns a processed Data URL + diagnostics.
+ * Browser Canvas runner: loads an image URL, optionally auto-detects skew/crop in a single pass,
+ * generates a high-clarity preview/OCR Data URL plus an <=1440px JPEG Data URL optimized for AI.
  */
 export async function processImageInCanvas(
   imageUrl: string,
-  settings: ProcessingSettings
-): Promise<{ processedDataUrl: string; diagnostics: ImageDiagnostics; width: number; height: number }> {
+  settings: ProcessingSettings,
+  options?: { autoDetectLayout?: boolean }
+): Promise<{
+  processedDataUrl: string;
+  aiOptimizedDataUrl: string;
+  diagnostics: ImageDiagnostics;
+  appliedSettings: ProcessingSettings;
+  width: number;
+  height: number;
+}> {
   const img = await loadImageElement(imageUrl);
-  const normRot = ((settings.rotation % 360) + 360) % 360;
-  const swapAxes = normRot === 90 || normRot === 270;
+  let appliedSettings: ProcessingSettings = { ...settings };
 
-  const rotWidth = swapAxes ? img.naturalHeight : img.naturalWidth;
-  const rotHeight = swapAxes ? img.naturalWidth : img.naturalHeight;
+  let rotated = drawRotated(img, appliedSettings.rotation);
+  let diagnostics = measureCanvasDiagnostics(rotated.canvas, rotated.width, rotated.height);
 
-  // Step 1: Draw rotated image
-  const rotCanvas = document.createElement('canvas');
-  rotCanvas.width = rotWidth;
-  rotCanvas.height = rotHeight;
-  const rotCtx = rotCanvas.getContext('2d', { willReadFrequently: true });
-  if (!rotCtx) throw new Error('Canvas 2D context unavailable');
+  if (options?.autoDetectLayout) {
+    if (diagnostics.skewAngle === 90) {
+      appliedSettings = {
+        ...appliedSettings,
+        rotation: ((appliedSettings.rotation + 90) % 360 + 360) % 360,
+      };
+      rotated = drawRotated(img, appliedSettings.rotation);
+      diagnostics = measureCanvasDiagnostics(rotated.canvas, rotated.width, rotated.height);
+    }
+    if (diagnostics.suggestedCrop) {
+      appliedSettings = {
+        ...appliedSettings,
+        crop: diagnostics.suggestedCrop,
+      };
+    }
+  }
 
-  rotCtx.save();
-  rotCtx.translate(rotWidth / 2, rotHeight / 2);
-  rotCtx.rotate((normRot * Math.PI) / 180);
-  rotCtx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
-  rotCtx.restore();
+  const crop = appliedSettings.crop;
+  const sx = crop ? Math.max(0, Math.round(crop.x * rotated.width)) : 0;
+  const sy = crop ? Math.max(0, Math.round(crop.y * rotated.height)) : 0;
+  const sw = crop ? Math.max(32, Math.round(crop.width * rotated.width)) : rotated.width;
+  const sh = crop ? Math.max(32, Math.round(crop.height * rotated.height)) : rotated.height;
 
-  // Analyze diagnostics on scaled down rotated image for speed
-  const diagScale = Math.min(1, 640 / Math.max(rotWidth, rotHeight));
-  const diagW = Math.max(16, Math.round(rotWidth * diagScale));
-  const diagH = Math.max(16, Math.round(rotHeight * diagScale));
-  const diagCanvas = document.createElement('canvas');
-  diagCanvas.width = diagW;
-  diagCanvas.height = diagH;
-  const diagCtx = diagCanvas.getContext('2d', { willReadFrequently: true });
-  if (!diagCtx) throw new Error('Canvas 2D context unavailable');
-  diagCtx.drawImage(rotCanvas, 0, 0, diagW, diagH);
-  const diagPixels = diagCtx.getImageData(0, 0, diagW, diagH).data;
-  const diagnostics = analyzeImageDiagnostics(diagPixels, diagW, diagH);
-
-  // Step 2: Apply crop if set
-  const crop = settings.crop;
-  const sx = crop ? Math.max(0, Math.round(crop.x * rotWidth)) : 0;
-  const sy = crop ? Math.max(0, Math.round(crop.y * rotHeight)) : 0;
-  const sw = crop ? Math.max(32, Math.round(crop.width * rotWidth)) : rotWidth;
-  const sh = crop ? Math.max(32, Math.round(crop.height * rotHeight)) : rotHeight;
-
-  // Cap max OCR processing dimension at 2200px to keep browser memory responsive
-  const maxDim = 2200;
-  const outScale = Math.min(1, maxDim / Math.max(sw, sh));
-  const outW = Math.max(32, Math.round(sw * outScale));
-  const outH = Math.max(32, Math.round(sh * outScale));
-
+  const outDims = computeScaledDimensions(sw, sh, 2200);
   const outCanvas = document.createElement('canvas');
-  outCanvas.width = outW;
-  outCanvas.height = outH;
+  outCanvas.width = outDims.width;
+  outCanvas.height = outDims.height;
   const outCtx = outCanvas.getContext('2d', { willReadFrequently: true });
   if (!outCtx) throw new Error('Canvas 2D context unavailable');
-  outCtx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
+  outCtx.drawImage(rotated.canvas, sx, sy, sw, sh, 0, 0, outDims.width, outDims.height);
 
-  // Step 3: Apply contrast/brightness/shadow/sharpening
-  const imgData = outCtx.getImageData(0, 0, outW, outH);
-  const enhanced = enhanceDocumentPixels(imgData.data, outW, outH, settings);
-  imgData.data.set(enhanced);
-  outCtx.putImageData(imgData, 0, 0);
+  const needsPixelEnhancement =
+    appliedSettings.brightness !== 0 ||
+    appliedSettings.contrast !== 0 ||
+    appliedSettings.sharpness !== 0 ||
+    appliedSettings.reduceShadows ||
+    appliedSettings.autoEnhance;
+
+  if (needsPixelEnhancement) {
+    const imgData = outCtx.getImageData(0, 0, outDims.width, outDims.height);
+    const enhanced = enhanceDocumentPixels(
+      imgData.data,
+      outDims.width,
+      outDims.height,
+      appliedSettings
+    );
+    imgData.data.set(enhanced);
+    outCtx.putImageData(imgData, 0, 0);
+  }
+
+  const processedDataUrl = outCanvas.toDataURL('image/jpeg', 0.9);
+
+  // Produce a lightweight <=1440px JPEG for fast AI Vision / Flash-Lite uploads
+  const aiDims = computeScaledDimensions(outDims.width, outDims.height, AI_MAX_DIMENSION);
+  let aiOptimizedDataUrl = processedDataUrl;
+  if (aiDims.width !== outDims.width || aiDims.height !== outDims.height || !needsPixelEnhancement) {
+    const aiCanvas = document.createElement('canvas');
+    aiCanvas.width = aiDims.width;
+    aiCanvas.height = aiDims.height;
+    const aiCtx = aiCanvas.getContext('2d');
+    if (aiCtx) {
+      aiCtx.drawImage(outCanvas, 0, 0, aiDims.width, aiDims.height);
+      aiOptimizedDataUrl = aiCanvas.toDataURL('image/jpeg', AI_JPEG_QUALITY);
+    }
+  }
 
   return {
-    processedDataUrl: outCanvas.toDataURL('image/jpeg', 0.92),
-    diagnostics: { ...diagnostics, width: rotWidth, height: rotHeight },
-    width: outW,
-    height: outH,
+    processedDataUrl,
+    aiOptimizedDataUrl,
+    diagnostics,
+    appliedSettings,
+    width: outDims.width,
+    height: outDims.height,
   };
 }
 

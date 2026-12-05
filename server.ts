@@ -36,7 +36,56 @@ const bboxSchema = {
     'Optional 4-integer bounding box [ymin, xmin, ymax, xmax] on 0..1000 scale around the value on the image, or empty array [] if unavailable.',
 };
 
-const fieldItemSchema = {
+const fastFieldItemSchema = {
+  type: Type.OBJECT,
+  properties: {
+    value: {
+      type: Type.STRING,
+      description: 'Extracted value strictly as printed on the document, or empty string if absent/unreadable.',
+    },
+    confidence: {
+      type: Type.STRING,
+      description: 'One of: high, medium, low, not_found',
+    },
+  },
+  required: ['value', 'confidence'],
+};
+
+const fastExtractionResponseSchema = {
+  type: Type.OBJECT,
+  properties: {
+    documentDetected: {
+      type: Type.BOOLEAN,
+      description: 'True if a readable NID card or Birth Registration Certificate is visible in the image.',
+    },
+    fields: {
+      type: Type.OBJECT,
+      properties: {
+        nameBn: fastFieldItemSchema,
+        nameEn: fastFieldItemSchema,
+        idNumber: fastFieldItemSchema,
+        dob: fastFieldItemSchema,
+        fatherNameBn: fastFieldItemSchema,
+        fatherNameEn: fastFieldItemSchema,
+        motherNameBn: fastFieldItemSchema,
+        motherNameEn: fastFieldItemSchema,
+      },
+      required: [
+        'nameBn',
+        'nameEn',
+        'idNumber',
+        'dob',
+        'fatherNameBn',
+        'fatherNameEn',
+        'motherNameBn',
+        'motherNameEn',
+      ],
+    },
+  },
+  required: ['documentDetected', 'fields'],
+};
+
+const lensFieldItemSchema = {
   type: Type.OBJECT,
   properties: {
     value: {
@@ -56,7 +105,7 @@ const fieldItemSchema = {
   required: ['value', 'confidence'],
 };
 
-const extractionResponseSchema = {
+const lensExtractionResponseSchema = {
   type: Type.OBJECT,
   properties: {
     documentDetected: {
@@ -70,14 +119,14 @@ const extractionResponseSchema = {
     fields: {
       type: Type.OBJECT,
       properties: {
-        nameBn: fieldItemSchema,
-        nameEn: fieldItemSchema,
-        idNumber: fieldItemSchema,
-        dob: fieldItemSchema,
-        fatherNameBn: fieldItemSchema,
-        fatherNameEn: fieldItemSchema,
-        motherNameBn: fieldItemSchema,
-        motherNameEn: fieldItemSchema,
+        nameBn: lensFieldItemSchema,
+        nameEn: lensFieldItemSchema,
+        idNumber: lensFieldItemSchema,
+        dob: lensFieldItemSchema,
+        fatherNameBn: lensFieldItemSchema,
+        fatherNameEn: lensFieldItemSchema,
+        motherNameBn: lensFieldItemSchema,
+        motherNameEn: lensFieldItemSchema,
       },
       required: [
         'nameBn',
@@ -94,35 +143,34 @@ const extractionResponseSchema = {
   required: ['documentDetected', 'rawText', 'fields'],
 };
 
-function buildPrompt(documentType: string, sides: string[]): string {
+function buildPrompt(documentType: string, sides: string[], scanMode: 'fast' | 'lens'): string {
   const docName =
     documentType === 'nid'
       ? 'Bangladeshi National ID (NID) Card (Smart NID or Old Laminated NID)'
       : 'Bangladeshi Birth Registration Certificate (জন্ম ও মৃত্যু নিবন্ধন সনদ)';
 
-  return [
-    `You are a precision document OCR and field extraction engine (like Google Lens) specialized in ${docName}.`,
-    `Uploaded image side(s) in order: ${sides.join(', ')}.`,
-    '',
-    'Extract each field SEPARATELY and ACCURATELY:',
-    '1. nameBn: Person full name in Bengali Unicode (নাম) exactly as printed. Do not normalize or alter spelling.',
-    '2. nameEn: Person full name in English exactly as printed on the document. If not printed, return "" with confidence "not_found".',
+  const baseLines = [
+    `Extract ONLY these 8 separated fields from the ${docName} (side(s): ${sides.join(', ')}):`,
+    '1. nameBn: Full name in Bengali Unicode (নাম) exactly as printed.',
+    '2. nameEn: Full name in English exactly as printed, or "" ("not_found") if absent.',
     documentType === 'nid'
-      ? '3. idNumber: NID Number (ID NO / NID No) converted to English digits only (0-9). Preserve 10, 13, or 17 digits without dropping digits.'
-      : '3. idNumber: Birth Registration Number (জন্ম নিবন্ধন নম্বর) converted to English digits only (0-9). Preserve all digits (usually 17 digits).',
-    '4. dob: Date of Birth exactly as printed (or DD/MM/YYYY).',
-    '5. fatherNameBn: Father name in Bengali Unicode (পিতা / পিতার নাম) exactly as printed.',
-    '6. fatherNameEn: Father name in English ONLY if printed in English on the document. Do NOT translate or guess from Bengali—return "" and "not_found" if absent.',
-    '7. motherNameBn: Mother name in Bengali Unicode (মাতা / মাতার নাম) exactly as printed.',
-    '8. motherNameEn: Mother name in English ONLY if printed in English on the document. Do NOT translate or guess from Bengali—return "" and "not_found" if absent.',
-    '',
-    'CRITICAL RULES:',
-    '- Read Bengali Unicode characters carefully (including ঃ, মোঃ, য়, ড়, ঢ়, যুক্তবর্ণ).',
-    '- Never invent, hallucinate, or copy one field into another field.',
-    '- Separate labels (like "নাম:", "Name:", "পিতা:", "Date of Birth:") out of the extracted field values.',
-    '- For each found field, provide tight normalized bounding box coordinates [ymin, xmin, ymax, xmax] on a 0..1000 scale relative to the image where that field appears.',
-    '- Also include all visible lines in rawText for diagnostic inspection.',
-  ].join('\n');
+      ? '3. idNumber: NID Number in English digits (0-9) only, preserving all 10/13/17 digits.'
+      : '3. idNumber: Birth Registration Number in English digits (0-9) only, preserving all digits.',
+    '4. dob: Date of Birth as printed (or DD/MM/YYYY).',
+    '5. fatherNameBn: Father name in Bengali Unicode (পিতা / পিতার নাম) as printed.',
+    '6. fatherNameEn: Father name in English ONLY if printed in English; else "" ("not_found").',
+    '7. motherNameBn: Mother name in Bengali Unicode (মাতা / মাতার নাম) as printed.',
+    '8. motherNameEn: Mother name in English ONLY if printed in English; else "" ("not_found").',
+    'Rules: Read Bengali Unicode accurately (ঃ, মোঃ, য়, ড়, ঢ়, যুক্তবর্ণ). Strip field labels (নাম:, Name:, পিতা:, Date of Birth:). Never invent or translate missing fields.',
+  ];
+
+  if (scanMode === 'lens') {
+    baseLines.push(
+      'Also return tight normalized bounding box [ymin, xmin, ymax, xmax] (0..1000) and side ("front"|"back") for each found field, plus full visible text in rawText.'
+    );
+  }
+
+  return baseLines.join('\n');
 }
 
 app.post('/api/extract-document', async (req, res) => {
@@ -136,6 +184,7 @@ app.post('/api/extract-document', async (req, res) => {
 
   const body = req.body as {
     documentType?: unknown;
+    scanMode?: unknown;
     images?: Array<{ side?: unknown; mimeType?: unknown; base64Data?: unknown }>;
   };
 
@@ -145,6 +194,19 @@ app.post('/api/extract-document', async (req, res) => {
       message: 'অবৈধ ডকুমেন্টের ধরন।',
     });
   }
+
+  if (
+    body?.scanMode !== undefined &&
+    body.scanMode !== 'fast' &&
+    body.scanMode !== 'lens'
+  ) {
+    return res.status(400).json({
+      errorCode: 'INVALID_REQUEST',
+      message: 'অবৈধ স্ক্যান মোড।',
+    });
+  }
+
+  const scanMode: 'fast' | 'lens' = body?.scanMode === 'lens' ? 'lens' : 'fast';
 
   if (!Array.isArray(body.images) || body.images.length === 0 || body.images.length > MAX_IMAGES) {
     return res.status(400).json({
@@ -183,16 +245,19 @@ app.post('/api/extract-document', async (req, res) => {
     });
   }
 
-  parts.push({ text: buildPrompt(body.documentType, sides) });
+  parts.push({ text: buildPrompt(body.documentType, sides, scanMode) });
 
   try {
+    const isFast = scanMode === 'fast';
     const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: isFast ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen',
       contents: { parts },
       config: {
         responseMimeType: 'application/json',
-        responseSchema: extractionResponseSchema,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseSchema: isFast ? fastExtractionResponseSchema : lensExtractionResponseSchema,
+        thinkingConfig: {
+          thinkingLevel: isFast ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
+        },
       },
     });
 

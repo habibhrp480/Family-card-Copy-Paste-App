@@ -27,7 +27,6 @@ import { extractBirthCertificateFields } from './utils/birthCertificateExtractor
 import { copyTextToClipboard, formatFieldsForCopy } from './utils/clipboard';
 import {
   DEFAULT_PROCESSING_SETTINGS,
-  loadImageElement,
   processImageInCanvas,
 } from './utils/imageProcessing';
 import { extractNIDFields, OCRLine } from './utils/nidExtractor';
@@ -43,7 +42,7 @@ const INITIAL_OCR_PROGRESS: OCRProgressState = {
 
 export default function App() {
   const [documentType, setDocumentType] = useState<DocumentType>('nid');
-  const [engine, setEngine] = useState<ExtractionEngine>('gemini_lens');
+  const [engine, setEngine] = useState<ExtractionEngine>('fast_scan');
   const [activeSide, setActiveSide] = useState<DocumentSide>('front');
   const [slots, setSlots] = useState<Partial<Record<DocumentSide, DocumentImageSlot>>>({});
   const [isProcessingImage, setIsProcessingImage] = useState(false);
@@ -98,26 +97,30 @@ export default function App() {
       setCopiedNotice(null);
 
       try {
-        if (targetEngine === 'gemini_lens') {
+        if (targetEngine === 'fast_scan' || targetEngine === 'gemini_lens') {
           const imagesToSend = sidesToScan.map((side) => {
             const slot = targetSlots[side]!;
             return {
               side,
-              dataUrl: slot.processedDataUrl || slot.objectUrl,
+              dataUrl: slot.aiOptimizedDataUrl || slot.processedDataUrl || slot.objectUrl,
             };
           });
 
           const extracted = await runGeminiVisionExtraction(
             targetDocType,
             imagesToSend,
-            (state) => setOcrProgress(state)
+            (state) => setOcrProgress(state),
+            targetEngine
           );
 
           setExtractionResult(extracted);
           setOcrProgress({
             phase: 'completed',
             progress: 100,
-            statusTextBn: 'Google Lens AI Vision তথ্য সংগ্রহ সম্পন্ন হয়েছে',
+            statusTextBn:
+              targetEngine === 'fast_scan'
+                ? 'দ্রুত স্ক্যান (Flash-Lite) সম্পন্ন হয়েছে'
+                : 'Google Lens AI Vision তথ্য সংগ্রহ সম্পন্ন হয়েছে',
           });
           return;
         }
@@ -172,7 +175,7 @@ export default function App() {
             messageBn: 'বাংলা বা ইংরেজি Tesseract ভাষা ডেটা ডাউনলোড করতে সমস্যা হয়েছে।',
             recoveryBn: 'ইন্টারনেট সংযোগ পরীক্ষা করে পুনরায় চেষ্টা করুন অথবা AI Vision মোড ব্যবহার করুন।',
           });
-        } else if (targetEngine === 'gemini_lens') {
+        } else if (targetEngine === 'fast_scan' || targetEngine === 'gemini_lens') {
           setAppError({
             code: 'AI_VISION_FAILED',
             titleBn: 'AI Vision বিশ্লেষণে সমস্যা হয়েছে',
@@ -180,14 +183,14 @@ export default function App() {
               err instanceof Error && err.message
                 ? err.message
                 : 'ছবি থেকে তথ্য সংগ্রহ করা সম্ভব হয়নি।',
-            recoveryBn: 'পুনরায় স্ক্যান করুন অথবা নিচ থেকে "লোকাল OCR (Tesseract.js)" মোডে সুইচ করুন।',
+            recoveryBn: 'পুনরায় স্ক্যান করুন অথবা নিচ থেকে "লোকাল OCR" মোডে সুইচ করুন।',
           });
         } else {
           setAppError({
             code: 'OCR_FAILED',
             titleBn: 'OCR প্রক্রিয়ায় ত্রুটি হয়েছে',
             messageBn: 'ছবি থেকে টেক্সট পড়া সম্ভব হয়নি।',
-            recoveryBn: 'ছবিটি সোজা ও ক্রপ করে অথবা "AI Vision (Google Lens মোড)" ব্যবহার করুন।',
+            recoveryBn: 'ছবিটি সোজা ও ক্রপ করে অথবা "দ্রুত স্ক্যান (Fast)" ব্যবহার করুন।',
           });
         }
       }
@@ -209,6 +212,7 @@ export default function App() {
               ...existing,
               settings: nextSettings,
               processedDataUrl: processed.processedDataUrl,
+              aiOptimizedDataUrl: processed.aiOptimizedDataUrl,
               diagnostics: processed.diagnostics,
             },
           };
@@ -238,7 +242,6 @@ export default function App() {
       const objectUrl = URL.createObjectURL(file);
 
       try {
-        const img = await loadImageElement(objectUrl);
         const initialSettings: ProcessingSettings = { ...DEFAULT_PROCESSING_SETTINGS };
 
         const oldSlot = slotsRef.current[side];
@@ -247,19 +250,9 @@ export default function App() {
         }
 
         setIsProcessingImage(true);
-        const firstPass = await processImageInCanvas(objectUrl, initialSettings);
-
-        let finalSettings = initialSettings;
-        let finalProcessed = firstPass;
-
-        if (firstPass.diagnostics.skewAngle === 90 || firstPass.diagnostics.suggestedCrop) {
-          finalSettings = {
-            ...initialSettings,
-            rotation: firstPass.diagnostics.skewAngle === 90 ? 90 : 0,
-            crop: firstPass.diagnostics.suggestedCrop ?? null,
-          };
-          finalProcessed = await processImageInCanvas(objectUrl, finalSettings);
-        }
+        const processed = await processImageInCanvas(objectUrl, initialSettings, {
+          autoDetectLayout: true,
+        });
 
         const newSlot: DocumentImageSlot = {
           side,
@@ -267,11 +260,12 @@ export default function App() {
           fileSize: file.size,
           mimeType: file.type || 'image/png',
           objectUrl,
-          naturalWidth: img.naturalWidth,
-          naturalHeight: img.naturalHeight,
-          processedDataUrl: finalProcessed.processedDataUrl,
-          settings: finalSettings,
-          diagnostics: finalProcessed.diagnostics,
+          naturalWidth: processed.diagnostics.width,
+          naturalHeight: processed.diagnostics.height,
+          processedDataUrl: processed.processedDataUrl,
+          aiOptimizedDataUrl: processed.aiOptimizedDataUrl,
+          settings: processed.appliedSettings,
+          diagnostics: processed.diagnostics,
         };
 
         const nextSlots: Partial<Record<DocumentSide, DocumentImageSlot>> = {
@@ -280,10 +274,10 @@ export default function App() {
         };
 
         setSlots(nextSlots);
-        setDraftCrop(finalSettings.crop ?? DEFAULT_CROP);
+        setDraftCrop(processed.appliedSettings.crop ?? DEFAULT_CROP);
         setIsProcessingImage(false);
 
-        // Auto-extract immediately upon upload like Google Lens
+        // Auto-extract immediately upon upload using active engine (Fast Scan by default)
         void executeExtraction(nextSlots, documentType, engine);
       } catch {
         URL.revokeObjectURL(objectUrl);
@@ -594,7 +588,7 @@ export default function App() {
                 Smart ID Scanner
               </h1>
               <p className="text-sm font-medium text-blue-800">
-                AI-Powered Document Information Extractor · Google Lens-Style Vision + Local OCR
+                AI-Powered Document Information Extractor · Fast Scan + Google Lens Vision + Local OCR
               </p>
               <p className="text-sm text-slate-600 max-w-2xl leading-relaxed">
                 জাতীয় পরিচয়পত্র (NID) বা জন্ম নিবন্ধন সনদের ছবি আপলোড করার সাথে সাথেই বাংলা ও ইংরেজি তথ্যগুলো স্বয়ংক্রিয়ভাবে আলাদা হয়ে প্রতিটি ঘরে বসে যাবে—এক ক্লিকেই কপি করুন।
@@ -602,9 +596,9 @@ export default function App() {
             </div>
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 shrink-0">
-              <span>অটো-এক্সট্র্যাকশন</span>
+              <span>তাৎক্ষণিক দ্রুত স্ক্যান</span>
               <span aria-hidden="true" className="hidden sm:inline">·</span>
-              <span>ইন্টারেক্টিভ Lens হাইলাইট</span>
+              <span>ঐচ্ছিক Lens হাইলাইট</span>
               <span aria-hidden="true" className="hidden sm:inline">·</span>
               <span>ইতিহাস সংরক্ষণ নেই</span>
             </div>
@@ -750,6 +744,7 @@ export default function App() {
                   engine={engine}
                   onEngineChange={handleEngineChange}
                   hasImages={hasAnyImage}
+                  hasResult={extractionResult !== null}
                   isRunning={isScanning}
                   progressState={ocrProgress}
                   rawText={extractionResult?.rawText ?? ''}
@@ -789,7 +784,7 @@ export default function App() {
       </main>
 
       <footer className="border-t border-slate-200 bg-white py-4 px-4 sm:px-6 text-center text-xs text-slate-500">
-        Smart ID Scanner · Google Lens-Style Vision ও লোকাল OCR ভিত্তিক ডকুমেন্ট তথ্য সংগ্রহকারী টুল
+        Smart ID Scanner · দ্রুত স্ক্যান, Google Lens Vision ও লোকাল OCR ভিত্তিক ডকুমেন্ট তথ্য সংগ্রহকারী টুল
       </footer>
 
       <CameraCapture
