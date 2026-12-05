@@ -1,0 +1,6 @@
+{
+  "name": "Smart ID Scanner",
+  "description": "AI-Powered Document Information Extractor for Bangladeshi National ID cards and Birth Registration Certificates running locally in the browser.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
